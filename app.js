@@ -1,4 +1,4 @@
-/* J.A.R.V.I.S. mobil — v3.2 (KÜRE ekranı + KAMERA modu; v2.0 sade ekranın tüm özellikleri korunur)
+/* J.A.R.V.I.S. mobil — v3.6 (KÜRE ekranı + KAMERA modu; v2.0 sade ekranın tüm özellikleri korunur)
  * v3.2: Claude Duet'te tasarlanan turkuaz HUD'lu tel kafes küre (orb.js) varsayılan görünüm oldu;
  *       eski ÇEKİRDEK ve HALKA görünümleri çift dokunmayla hâlâ seçilebilir.
  *       KAMERA modu (camera.js): HUD, gece görüşü, termal, tarama, nesne tanıma, QR, hareket + yapay zekâ görüş.
@@ -16,7 +16,7 @@
  */
 (() => {
 "use strict";
-const APP_VERSION = "3.2.0";
+const APP_VERSION = "3.6.0";
 const STORE_KEY = "jarvis.mobile.v1";
 const $ = (id) => document.getElementById(id);
 const BK = window.JarvisBackend;
@@ -27,7 +27,7 @@ const TN = window.JarvisTaskNotify;
 const CAM = window.JarvisCamera;
 const BUILD = window.JARVIS_BUILD || { versionCode: 0, versionName: "dev", repo: "" };
 
-const DEFAULT_MODELS = { gemini: "gemini-3.6-flash", openai: "gpt-5-mini", anthropic: "claude-sonnet-5-5" };
+const DEFAULT_MODELS = { gemini: "gemini-3.6-flash", openai: "gpt-5-mini", anthropic: "claude-haiku-5-5" };
 const PROVIDER_HINTS = {
   gemini: "Ücretsiz anahtar: aistudio.google.com → Get API key. Web araması Google Arama ile yapılır.",
   openai: "Anahtar: platform.openai.com → API keys (ücretli).",
@@ -332,7 +332,7 @@ async function askPcPlain(url, text) {
   const r = await fetchT(url + "/api/ask", { method: "POST", headers: pcHeaders(true),
     body: JSON.stringify({ text, session_id: state.sessionId }) }, 240000);
   const d = await jsonOrThrow(r);
-  return { text: d.reply || "", via: "PC · JARVIS" };
+  return { text: d.reply || "", via: ST.pcLabel(d.model) };
 }
 /**
  * v1.6: akışlı soru (/api/ask_stream, SSE). PC tanımıyorsa (v2.2 ve öncesi) /api/ask'a düşülür.
@@ -344,13 +344,13 @@ async function askPcStream(url, text, ui) {
     body: JSON.stringify({ text, session_id: state.sessionId }) }, 30000);
   if (r.status === 404 || r.status === 405) return askPcPlain(url, text);
   if (!r.ok) await jsonOrThrow(r);
-  let full = "", reply = null, failure = null, started = false;
+  let full = "", reply = null, model = "", failure = null, started = false;
   const parser = ST.createSseParser((ev) => {
     if (ev.type === "start") { started = true; ui.onStart && ui.onStart(); }
     else if (ev.type === "wait") ui.onWait && ui.onWait();
     else if (ev.type === "tool") { full = ""; ui.onTool && ui.onTool(ev.name || "", ev.text || ""); }
     else if (ev.type === "token") { full += ev.text || ""; ui.onToken && ui.onToken(ev.text || "", full); }
-    else if (ev.type === "done") reply = ev.reply || full;
+    else if (ev.type === "done") { reply = ev.reply || full; model = ev.model || ""; }
     else if (ev.type === "error") failure = ev.error || "Bilinmeyen hata";
   });
   try {
@@ -371,7 +371,7 @@ async function askPcStream(url, text, ui) {
   }
   if (failure) { const e = new HttpError(500, failure); e.started = true; throw e; }
   if (reply === null) { const e = new Error("Akış yarıda kesildi"); e.started = true; throw e; }
-  return { text: reply, via: "PC · JARVIS" };
+  return { text: reply, via: ST.pcLabel(model) };
 }
 /**
  * v1.5: PC cevap vermezse önce diğer PC adresleri denenir; PC'nin kendisi hata döndürdüyse
@@ -559,21 +559,51 @@ const visionProviders = {
     return (d.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
   },
 };
-/** Kameradan gelen kareyi seçili bulut beynine sorar, cevabı sohbete yazar ve okur. */
-async function askVision(question, b64) {
-  const shown = question.replace(/\n\(Yerel tanıma:[^)]*\)$/, "");
+/** v3.6: kareyi PC'deki JARVIS'e sorar (/api/vision). Soru ve cevabı PC kendi geçmişine yazar. */
+async function askPcVision(question, b64) {
+  for (const url of BK.tryOrder(state.pcUrls, activePc || state.lastPcUrl)) {
+    try {
+      const d = await jsonOrThrow(await fetchT(url + "/api/vision", { method: "POST", headers: pcHeaders(true),
+        body: JSON.stringify({ image: b64, question, session_id: state.sessionId }) }, 300000));
+      if (url !== activePc) { activePc = url; state.lastPcUrl = url; save(); setLink("pc", BK.linkLabel(url)); }
+      return { text: d.reply || "", via: "GÖRÜŞ · " + ST.pcLabel(d.model) };
+    } catch (e) {
+      if (isNetworkError(e)) continue;
+      if (e.status !== 404 && e.status !== 405) throw e;
+      const old = new Error("PC'deki JARVIS eski sürüm, görüntüye bakamıyor (v3.6 gerekli).");
+      old.useCloud = true; throw old;
+    }
+  }
+  backendCache.at = 0;
+  const e = new Error("PC'ye ulaşılamadı"); e.useCloud = true; throw e;
+}
+async function askCloudVision(question, b64) {
   if (!key()) {
     const msg = "Görüntüyü yorumlamak için Ayarlar → Bulut Beyni'nden bir API anahtarı girin (Gemini ücretsiz). Kameranın diğer modları anahtarsız çalışır.";
     speak("Görüntü analizi için bulut anahtarı gerekiyor efendim.");
     throw new Error(msg);
   }
+  return { text: await visionProviders[state.provider](question, b64), via: "GÖRÜŞ · " + model() };
+}
+/** Kameradan gelen kareyi PC modunda PC'ye, bulut modunda seçili bulut beynine sorar; cevabı sohbete yazar ve okur. */
+async function askVision(question, b64) {
+  const shown = question.replace(/\n\(Yerel tanıma:[^)]*\)$/, "");
   stopSpeaking(); setState("thinking");
   try {
-    const text = (await visionProviders[state.provider](question, b64)).trim();
+    let backend = await resolveBackend(), res;
+    if (backend === "pc") {
+      try { res = await askPcVision(question, b64); }
+      catch (e) {
+        if (!e.useCloud || state.mode !== "auto" || !key()) throw e;
+        sysNote(e.message + " Buluta geçiliyor…"); backend = "cloud";
+      }
+    } else if (state.mode === "pc") throw new Error("PC'ye ulaşılamıyor. Görüntüyü buluta sormak için Ayarlar'dan OTOMATİK ya da BULUT modunu seçin.");
+    if (!res) res = await askCloudVision(question, b64);
+    const text = res.text.trim(), queue = backend !== "pc";
     if (!text) throw new Error("Boş cevap");
-    addMessage("user", "[Kamera] " + shown, { queue: true });
-    addMessage("assistant", text, { via: "GÖRÜŞ · " + model(), queue: true });
-    speak(text, "cloud");
+    addMessage("user", "[Kamera] " + shown, { queue });
+    addMessage("assistant", text, { via: res.via, queue });
+    speak(text, backend === "pc" ? "pc" : "cloud");
     return plain(text);
   } catch (e) { setState("idle"); throw e; }
 }
@@ -1144,6 +1174,13 @@ async function pairNow(code) {
 
 // ------------------------------------------------------------ ayarlar
 let memEditing = null;
+// v3.3: otomatik çıkarılan kayıtlar ve türleri etiketle görünür (genel tür etiketsiz)
+const MEM_KIND = { kisi: "KİŞİ", proje: "PROJE", tercih: "TERCİH", olay: "OLAY" };
+function memTags(m) {
+  const tag = (cls, text) => `<i class="tag${cls}">${text}</i>`;
+  return (m.pending ? tag("", "BEKLEYEN") : "") + (MEM_KIND[m.kind] ? tag(" kb", MEM_KIND[m.kind]) : "") +
+    (m.auto ? tag(" auto", "OTOMATİK") : "");
+}
 function renderMemories() {
   const items = SY.effectiveMemories(state);
   const pc = backendCache.value === "pc" && !!activePc;
@@ -1157,7 +1194,7 @@ function renderMemories() {
   $("memList").innerHTML = items.map((m) => memEditing === m.key
     ? `<li><span><input class="memedit" data-key="${escapeHtml(m.key)}" value="${escapeHtml(m.text)}"></span>
        <button class="edit" data-save="${escapeHtml(m.key)}" aria-label="Kaydet">✓</button></li>`
-    : `<li><span>${escapeHtml(m.text)}</span>${m.pending ? '<i class="tag">BEKLEYEN</i>' : ""}
+    : `<li><span>${escapeHtml(m.text)}</span>${memTags(m)}
        <button class="edit" data-edit="${escapeHtml(m.key)}" aria-label="Düzenle">✎</button>
        <button data-del="${escapeHtml(m.key)}" aria-label="Sil">×</button></li>`).join("")
     || '<li class="muted">Kayıt yok.</li>';
@@ -1172,7 +1209,7 @@ async function memAction(kind, keyName, text) {
       else if (kind === "edit") await api.editMemory(item.id, text);
       else if (kind === "del") await api.deleteMemory(item.id);
       const fresh = await api.getMemories();
-      state.pcMemories = (fresh.memories || []).map((m) => ({ id: m.id, content: m.content, created_at: m.created_at }));
+      state.pcMemories = (fresh.memories || []).map(SY.pcMemory);
       state.pcMemoriesAt = Date.now(); state.syncError = "";
     } else {
       if (kind === "add") SY.queueMemory(state, text);

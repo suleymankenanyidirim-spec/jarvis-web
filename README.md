@@ -1,4 +1,4 @@
-# J.A.R.V.I.S. v3.2 — web uygulaması
+# J.A.R.V.I.S. v3.6 — web uygulaması
 
 Canlı adres: **https://suleymankenanyidirim-spec.github.io/jarvis-web/**
 

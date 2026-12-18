@@ -677,7 +677,7 @@
       if (kind === "read") q = q || "Görüntüdeki tüm yazıları aynen oku. Yabancı dildeyse Türkçe anlamını da kısaca söyle.";
       if (!q) q = "Bu görüntüde ne görüyorsun? Önemli ayrıntılarla kısaca anlat.";
       const extra = S.mode === "tanima" && S.dets.length ? "\n(Yerel tanıma: " + S.dets.map((d) => COCO_TR[d.class] || d.class).join(", ") + ")" : "";
-      S.busyAsk = true; $("camAsk").classList.add("busy"); info("Analiz ediliyor…", 20000);
+      S.busyAsk = true; $("camAsk").classList.add("busy"); info("Analiz ediliyor… (ilk soruda model yüklenirken bir dakika sürebilir)", 300000);
       try {
         const answer = await opts.ask(q + extra, b64);
         info(answer, Math.max(5000, answer.length * 70));

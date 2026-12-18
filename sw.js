@@ -1,6 +1,6 @@
 // JARVIS PWA service worker — uygulama kabuğunu önbelleğe alır, çevrimdışı açılır.
 // Yeni sürüm yayınlarken sadece VERSION'u değiştir: telefonda "GÜNCELLE" bildirimi çıkar.
-const VERSION = "3.2.0";
+const VERSION = "3.6.0";
 const CACHE = "jarvis-shell-" + VERSION;
 const SHELL = ["./", "index.html", "style.css", "build-info.js", "backend.js", "stream.js", "sync.js", "updates.js",
   "tasknotify.js", "hud.js", "orb.js", "camera.js", "app.js", "manifest.webmanifest",
